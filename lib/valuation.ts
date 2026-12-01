@@ -62,6 +62,14 @@ export interface LiveOrExcludedEntry {
   reason: string;
 }
 
+export interface CategoryComp {
+  slug: string;
+  name: string;
+  tvl_usd: number;
+  mcap_usd: number;
+  ratio: number;
+}
+
 export interface RadarOutput {
   board: BoardRow[];
   radar: {
@@ -74,6 +82,7 @@ export interface RadarOutput {
     live_count: number;
     excluded_count: number;
     category_multiples: Record<string, { median: number; shrunk: number; count: number }>;
+    category_comps: Record<string, CategoryComp[]>;
     entries: RadarEntry[];
     separated: LiveOrExcludedEntry[];
   };
@@ -121,6 +130,7 @@ function daysBetween(asOfIso: string, listedIso: string | null): number {
 export function deriveCategoryMultiples(protocols: RawProtocol[]) {
   const allRatios: number[] = [];
   const byCategory = new Map<string, number[]>();
+  const compsByCategory = new Map<string, CategoryComp[]>();
 
   for (const p of protocols) {
     if (p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0) {
@@ -130,11 +140,22 @@ export function deriveCategoryMultiples(protocols: RawProtocol[]) {
       const arr = byCategory.get(cat) ?? [];
       arr.push(ratio);
       byCategory.set(cat, arr);
+
+      const compArr = compsByCategory.get(cat) ?? [];
+      compArr.push({
+        slug: p.slug,
+        name: p.name,
+        tvl_usd: p.tvl_usd,
+        mcap_usd: p.mcap_usd,
+        ratio: Number((p.mcap_usd / p.tvl_usd).toFixed(3)),
+      });
+      compsByCategory.set(cat, compArr);
     }
   }
 
   const globalMedian = allRatios.length > 0 ? medianOf(allRatios) : 0.25;
   const multiples: Record<string, { median: number; shrunk: number; count: number }> = {};
+  const categoryComps: Record<string, CategoryComp[]> = {};
 
   for (const [cat, arr] of byCategory.entries()) {
     const med = medianOf(arr);
@@ -145,17 +166,25 @@ export function deriveCategoryMultiples(protocols: RawProtocol[]) {
       shrunk: Number(shrunk.toFixed(4)),
       count: arr.length,
     };
+    categoryComps[cat] = (compsByCategory.get(cat) ?? [])
+      .sort((a, b) => b.tvl_usd - a.tvl_usd)
+      .slice(0, 4);
   }
 
-  return { globalMedian: Number(globalMedian.toFixed(4)), multiples };
+  return {
+    globalMedian: Number(globalMedian.toFixed(4)),
+    multiples,
+    categoryComps,
+  };
 }
 
-function estimateGasTag(chains: string[]): { chain: string; gasText: string; isLowFee: boolean } {
+function estimateGasTag(chains: string[]): { chain: string; gasText: string; gasUnit: string; isLowFee: boolean } {
   const lowFeeChains = ['Solana', 'Base', 'Arbitrum', 'Optimism', 'Sui', 'Aptos', 'Hyperliquid', 'Berachain', 'BSC', 'Polygon', 'Sonic', 'Monad', 'TON'];
   const preferred = chains.find((c) => lowFeeChains.includes(c)) ?? chains[0] ?? 'Ethereum';
   const isLowFee = lowFeeChains.includes(preferred);
-  const gasText = isLowFee ? '$0.05-$0.60/tx' : '$4-$14/tx';
-  return { chain: preferred, gasText, isLowFee };
+  const gasUnit = isLowFee ? '$0.05-$0.60' : '$4-$14';
+  const gasText = `${gasUnit}/tx`;
+  return { chain: preferred, gasText, gasUnit, isLowFee };
 }
 
 export function buildFarmPlan(p: RawProtocol, daysLive: number, isWatchlist: boolean): {
@@ -165,37 +194,43 @@ export function buildFarmPlan(p: RawProtocol, daysLive: number, isWatchlist: boo
   farmScore: number;
 } {
   const cat = p.category ?? 'DeFi';
-  const { chain, gasText, isLowFee } = estimateGasTag(p.chains);
+  const { chain, gasText, gasUnit, isLowFee } = estimateGasTag(p.chains);
   const tvlM = p.tvl_usd / 1_000_000;
   const ticket = tvlM >= 150 ? '$1,000-$3,000' : tvlM >= 50 ? '$500-$1,500' : '$200-$750';
   const shortTicket = tvlM >= 150 ? '$1k-$3k' : tvlM >= 50 ? '$500-$1.5k' : '$200-$750';
   const duration = daysLive >= 365 ? '30-45 days' : '45-60 days';
-  const estCost = isLowFee ? '$5-$25 gas · ' + shortTicket : '$25-$70 gas · ' + shortTicket;
+  const estCost = isLowFee ? '$5-$25 gas · ' + shortTicket + ' capital' : '$25-$70 gas · ' + shortTicket + ' capital';
   const momPct = p.change_7d ?? 0;
 
-  let coreAction = `Deploy ${ticket} into ${p.name}'s primary ${cat} vaults on ${chain} (${gasText}) and hold active positions for ${duration}.`;
-  let secondaryAction = `Execute 2-3 weekly rebalance or claim transactions on ${chain} (est. ${gasText}) over ${duration} to establish multi-epoch wallet activity.`;
+  let coreAction = `Deploy ${ticket} into ${p.name}'s primary ${cat} pools on ${chain} (cost: ${ticket} capital + ${gasText} gas; duration: ${duration}).`;
+  let secondaryAction = `Execute 2-3 weekly rebalance or claim transactions on ${chain} (cost: ${gasText}/tx; cadence: 10 min/week for ${duration}) to record multi-epoch wallet history.`;
 
-  if (cat === 'Dexs' || cat === 'Derivatives') {
-    coreAction = `Provide ${ticket} in concentrated liquidity or vault margin on ${p.name} (${chain}, gas ${gasText}) and sustain active depth for ${duration}.`;
-    secondaryAction = `Route $2,500-$10,000 cumulative swap or perpetual volume in 4-6 weekly trades (${gasText}) across ${duration} to clear volume tiers.`;
+  if (cat === 'Prediction Market') {
+    coreAction = `Fund a ${ticket} USDC account on ${p.name} (${chain}) and place limit orders across 5+ liquid markets (cost: ${gasText} gas + 1-2% spread; duration: ${duration}).`;
+    secondaryAction = `Provide resting orderbook bids/asks near mid-price to build $5,000+ resolved volume (cost: ~$5-$15 net spread; cadence: 20 min/week over ${duration}).`;
+  } else if (cat === 'Dexs' || cat === 'Derivatives') {
+    coreAction = `Provide ${ticket} in concentrated liquidity or vault margin on ${p.name} via ${chain} (cost: ${gasText} tx gas; duration: ${duration} continuous hold).`;
+    secondaryAction = `Route $2,500-$10,000 cumulative swap or perpetual volume in 4-6 weekly trades (cost: ~$3-$12 fees + ${gasText} gas; duration: ${duration}).`;
   } else if (cat === 'Lending' || cat === 'CDP') {
-    coreAction = `Supply ${ticket} as blue-chip collateral in ${p.name} markets on ${chain} (${gasText}) and borrow 30%-45% LTV safely for ${duration}.`;
-    secondaryAction = `Maintain healthy collateral ratio and trigger weekly interest-accrual interactions (${gasText}) across ${duration} without liquidation.`;
+    coreAction = `Supply ${ticket} as blue-chip collateral on ${p.name} (${chain}) and borrow 30%-45% LTV conservatively (cost: ${gasText} gas + ~2% APR net spread; duration: ${duration}).`;
+    secondaryAction = `Maintain >1.8x health factor and trigger weekly repay/top-up interactions on ${chain} (cost: ${gasText}/tx; cadence: 10 min/week over ${duration}).`;
   } else if (cat === 'Yield' || cat === 'Yield Aggregator' || cat === 'Basis Trading' || cat === 'Risk Curators' || cat === 'Onchain Capital Allocator') {
-    coreAction = `Allocate ${ticket} into ${p.name}'s highest-TVL yield strategy on ${chain} (${gasText}) and keep funds staked continuously for ${duration}.`;
-    secondaryAction = `Compound or roll epoch receipts every 14 days (${gasText}) over ${duration} to capture full time-weighted points multipliers.`;
+    coreAction = `Allocate ${ticket} into ${p.name}'s highest-TVL curated vault on ${chain} (cost: ${gasText} deposit gas; duration: ${duration} unbroken stake).`;
+    secondaryAction = `Claim or roll epoch yield receipts every 14 days on ${chain} (cost: ${gasUnit}/roll; cadence: biweekly for ${duration}) to capture time-weighted points.`;
   } else if (cat === 'RWA') {
-    coreAction = `Mint or hold ${ticket} of ${p.name}'s yield-bearing RWA wrapper on ${chain} (${gasText}) for ${duration} to record sustained balance snapshots.`;
-    secondaryAction = `Verify wallet eligibility and interact with secondary DeFi collateral integrations on ${chain} (${gasText}) once monthly over ${duration}.`;
+    coreAction = `Mint or hold ${ticket} of ${p.name}'s yield-bearing RWA wrapper on ${chain} (cost: ${gasText} gas + 0.1% mint fee; duration: ${duration}).`;
+    secondaryAction = `Complete any optional KYC/allowlist verification and pledge RWA receipts into a partner money market on ${chain} (cost: ${gasText}; time: 15 min/month for ${duration}).`;
+  } else if (cat === 'Chain' || cat === 'Bridge' || cat === 'Cross Chain') {
+    coreAction = `Bridge ${ticket} onto ${p.name} via its canonical route on ${chain} (cost: ~$2-$12 bridge + gas; duration: ${duration} active wallet tenure).`;
+    secondaryAction = `Complete 4+ weekly native dApp transactions across swaps, mints, and staking on ${p.name} (cost: ${gasText}/tx; cadence: 15 min/week for ${duration}).`;
   }
 
   const momentumStep =
     momPct >= 5
-      ? `Capitalize on +${momPct.toFixed(1)}% 7-day inflow momentum by entering within 72 hours (extra $1-$3 gas) before points dilution increases.`
-      : `Track 7-day TVL stability (${momPct >= 0 ? '+' : ''}${momPct.toFixed(1)}%) weekly at zero extra cost and scale up only when net inflows turn positive.`;
+      ? `Front-run +${momPct.toFixed(1)}% 7-day inflow momentum by deploying within 72 hours (cost: $1-$3 priority gas; time: 15 min setup) before points dilution rises.`
+      : `Monitor 7-day TVL velocity (${momPct >= 0 ? '+' : ''}${momPct.toFixed(1)}%) weekly (cost: $0; time: 5 min/week) and scale allocation once net inflows turn >+5%.`;
 
-  const finishStep = `Exit or rotate principal after ${duration} (${gasText} unwind) once official tokenomics or snapshot criteria publish, retaining gas reserves on ${chain}.`;
+  const finishStep = `Keep a ${gasText} gas buffer on ${chain} and unwind principal only after ${duration} or snapshot announcement (cost: ${gasText} exit gas; time: 10 min exit).`;
 
   const farmScore = Math.round(
     clamp(
@@ -232,7 +267,7 @@ function classifyExclusion(p: RawProtocol, watchlistSet: Set<string>): string | 
 
 export function buildRadar(snapshot: Snapshot): RadarOutput {
   const watchlistSet = new Set(snapshot.watchlist);
-  const { globalMedian, multiples } = deriveCategoryMultiples(snapshot.protocols);
+  const { globalMedian, multiples, categoryComps } = deriveCategoryMultiples(snapshot.protocols);
 
   const preTokenEntries: RadarEntry[] = [];
   const separated: LiveOrExcludedEntry[] = [];
@@ -340,6 +375,7 @@ export function buildRadar(snapshot: Snapshot): RadarOutput {
       live_count: liveCount,
       excluded_count: excludedCount,
       category_multiples: multiples,
+      category_comps: categoryComps,
       entries: preTokenEntries,
       separated,
     },

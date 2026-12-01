@@ -19,12 +19,13 @@
       <div class="tabs" role="tablist">
         <button id="tab-pre" class="tab active" type="button">Pre-Token Radar</button>
         <button id="tab-sep" class="tab" type="button">Live &amp; Excluded</button>
+        <button id="tab-model" class="tab" type="button">Model &amp; Comps</button>
       </div>
     </header>
 
     <section class="kpis" id="kpis"></section>
 
-    <section class="controls">
+    <section class="controls" id="controls-bar">
       <input id="search-input" type="search" placeholder="Search protocol name, slug, or chain…" />
       <select id="cat-select"><option value="">All Categories</option></select>
       <select id="chain-select"><option value="">All Chains</option></select>
@@ -44,13 +45,17 @@
       <button id="reset-btn" class="reset-btn" type="button">Reset</button>
     </section>
 
-    <main class="workspace">
+    <div id="filter-banner" class="filter-banner hidden"></div>
+
+    <section id="chart-strip" class="chart-strip"></section>
+
+    <main id="main-workspace" class="workspace">
       <section class="board-panel">
         <div class="panel-head">
           <span id="result-count">0 protocols</span>
-          <span class="model-note">Empirical Valuation = TVL × Category Multiple × 7d Momentum × Tenure × Chain Footprint</span>
+          <span class="model-note">Click column headers to sort · Select a row for Farm Plan &amp; Deep Dive</span>
         </div>
-        <div class="table-wrap">
+        <div class="table-wrap" id="table-wrap">
           <table>
             <thead id="table-head"></thead>
             <tbody id="table-body"></tbody>
@@ -60,9 +65,13 @@
 
       <aside class="detail-panel" id="detail-panel"></aside>
     </main>
+
+    <section id="deep-view" class="deep-view hidden"></section>
+    <section id="model-view" class="model-view hidden"></section>
   </div>
 
   <script src="../data.js"></script>
+  <script src="./valuation-engine.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
