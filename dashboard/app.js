@@ -3,6 +3,26 @@
   const engine = window.EmberValuation;
   if (!radar || !engine) return;
 
+  // Recompute and enrich every entry live through EmberValuation from raw snapshot inputs
+  radar.entries = radar.entries
+    .map((e) => {
+      const catInfo = (radar.category_multiples && radar.category_multiples[e.category]) || null;
+      const catMult = catInfo ? catInfo.shrunk : radar.global_multiple;
+      const compsCount = catInfo ? catInfo.count : 0;
+      const calc = engine.computeProtocolValuation({
+        tvl_usd: e.tvl_usd,
+        change_7d: e.change_7d,
+        days_live: e.days_live,
+        chains_count: e.chains.length,
+        cat_multiple: catMult,
+        comps_count: compsCount,
+        watchlist: e.watchlist,
+      });
+      return Object.assign({}, e, calc, { comps_count: compsCount });
+    })
+    .sort((a, b) => b.implied_value_usd - a.implied_value_usd || b.tvl_usd - a.tvl_usd)
+    .map((e, idx) => Object.assign({}, e, { rank: idx + 1 }));
+
   const state = {
     tab: 'pre', // 'pre' | 'sep' | 'model'
     search: '',
@@ -248,6 +268,7 @@
         <div class="detail-val">
           <div class="lbl">Implied Token Value</div>
           <div class="big">${fmtUsd(entry.implied_value_usd)}</div>
+          <div class="psub">Range: ${fmtUsd(entry.low_usd)} – ${fmtUsd(entry.high_usd)}</div>
         </div>
       </div>
 
@@ -294,6 +315,7 @@
       days_live: entry.days_live,
       chains_count: entry.chains.length,
       cat_multiple: entry.cat_multiple,
+      comps_count: entry.comps_count,
       watchlist: entry.watchlist,
     });
     const comps = (radar.category_comps && radar.category_comps[entry.category]) || [];
@@ -374,7 +396,7 @@
         </div>
 
         <div>
-          <div class="steps-title">Live Peer Comps (${esc(entry.category)} · Bayesian Shrunk to ${entry.cat_multiple.toFixed(3)}x)</div>
+          <div class="steps-title">Live Peer Comps (${esc(entry.category)} · Shrunk to ${entry.cat_multiple.toFixed(3)}x)</div>
           <table class="comps-table">
             <thead><tr><th>Live Token Protocol</th><th class="num">TVL</th><th class="num">Market Cap</th><th class="num">MCap / TVL</th></tr></thead>
             <tbody>${compsHtml}</tbody>
@@ -390,17 +412,18 @@
             <div class="psub">Budget: ${esc(entry.est_cost_usd)} · Horizon: ${esc(entry.est_duration)}</div>
           </div>
           <div class="detail-val">
-            <div class="lbl">Tokenless Tenure</div>
-            <div class="big">${entry.days_live}d</div>
+            <div class="lbl">Confidence Band</div>
+            <div class="big">${fmtUsd(sim.low_usd)} – ${fmtUsd(sim.high_usd)}</div>
           </div>
         </div>
 
         <ol class="step-list">${entry.farm_steps.map(stepCardHtml).join('')}</ol>
 
-        <div class="formula-box" style="margin-top:auto">
+        <div class="formula-box">
+          <div class="formula-row"><span>Tokenless Tenure &amp; Maturity</span><strong>${entry.days_live}d live (${entry.tenure_mult.toFixed(3)}x)</strong></div>
+          <div class="formula-row"><span>Watchlist Floor Status ($50M+)</span><strong>${entry.watchlist ? 'Qualified (1.08x)' : 'Extended Radar (0.96x)'}</strong></div>
           <div class="formula-row"><span>Category Base Multiple (${entry.comps_count} ${compWord})</span><strong>${entry.cat_multiple.toFixed(3)}x TVL</strong></div>
           <div class="formula-row"><span>7-Day Momentum Factor</span><strong>${entry.momentum_mult.toFixed(3)}x</strong></div>
-          <div class="formula-row"><span>Tokenless Maturity Factor</span><strong>${entry.tenure_mult.toFixed(3)}x</strong></div>
           <div class="formula-row"><span>Multi-Chain Footprint (${entry.chains.length} ${chainWord})</span><strong>${entry.chain_mult.toFixed(3)}x</strong></div>
           <div class="formula-row"><span>Scale &amp; Watchlist Tier Adj.</span><strong>${entry.scale_tier_mult.toFixed(3)}x</strong></div>
         </div>

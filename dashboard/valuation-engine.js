@@ -10,6 +10,7 @@
     const daysLive = Math.max(1, Number(params.days_live) || 1);
     const chainCount = Math.max(1, Number(params.chains_count) || 1);
     const catMultiple = Math.max(0.04, Number(params.cat_multiple) || 0.25);
+    const compsCount = Math.max(0, Number(params.comps_count) || 0);
     const isWatchlist = Boolean(params.watchlist);
 
     const chgDecimal = clamp(chg7dPct / 100, -0.5, 1.0);
@@ -24,10 +25,17 @@
     const afterMom = baseVal * momentumMult;
     const afterTenure = afterMom * tenureMult;
     const afterChain = afterTenure * chainMult;
-    const impliedUsd = Math.max(1, Math.round(afterChain * scaleTierMult));
+    const impliedUsd = Math.max(1, Math.round(afterChain * Number(scaleTierMult.toFixed(4))));
+
+    // Confidence band narrows with more live category comps and longer tenure
+    const uncertainty = clamp(0.42 - Math.min(0.16, compsCount * 0.015) - Math.min(0.08, daysLive / 2500), 0.18, 0.42);
+    const lowUsd = Math.max(1, Math.round(impliedUsd * (1 - uncertainty)));
+    const highUsd = Math.max(impliedUsd, Math.round(impliedUsd * (1 + uncertainty)));
 
     return {
       implied_value_usd: impliedUsd,
+      low_usd: lowUsd,
+      high_usd: highUsd,
       base_usd: Math.round(baseVal),
       after_mom_usd: Math.round(afterMom),
       after_tenure_usd: Math.round(afterTenure),
