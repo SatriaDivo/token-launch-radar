@@ -38,6 +38,7 @@ export interface RadarEntry extends BoardRow {
   days_live: number;
   watchlist: boolean;
   tier: 'watchlist' | 'early';
+  tier_reason: string;
   cat_multiple: number;
   momentum_mult: number;
   tenure_mult: number;
@@ -196,10 +197,12 @@ export function buildFarmPlan(p: RawProtocol, daysLive: number, isWatchlist: boo
   const cat = p.category ?? 'DeFi';
   const { chain, gasText, gasUnit, isLowFee } = estimateGasTag(p.chains);
   const tvlM = p.tvl_usd / 1_000_000;
-  const ticket = tvlM >= 150 ? '$1,000-$3,000' : tvlM >= 50 ? '$500-$1,500' : '$200-$750';
-  const shortTicket = tvlM >= 150 ? '$1k-$3k' : tvlM >= 50 ? '$500-$1.5k' : '$200-$750';
+  const ticket = !isLowFee ? (tvlM >= 150 ? '$2,000-$5,000' : '$1,250-$3,000') : (tvlM >= 150 ? '$1,000-$3,000' : tvlM >= 50 ? '$500-$1,500' : '$200-$750');
+  const shortTicket = !isLowFee ? (tvlM >= 150 ? '$2k-$5k' : '$1.25k-$3k') : (tvlM >= 150 ? '$1k-$3k' : tvlM >= 50 ? '$500-$1.5k' : '$200-$750');
   const duration = daysLive >= 365 ? '30-45 days' : '45-60 days';
-  const estCost = isLowFee ? '$5-$25 gas · ' + shortTicket + ' capital' : '$25-$70 gas · ' + shortTicket + ' capital';
+  const gasBuffer = isLowFee ? '$2-$5' : '$15-$30';
+  const ticketUnit = cat === 'Prediction Market' ? 'USDC' : 'LP';
+  const estCost = (isLowFee ? '$1-$5 gas · ' : '$20-$55 gas · ') + shortTicket + ' ' + ticketUnit;
   const momPct = p.change_7d ?? 0;
 
   let coreAction = `Deploy ${ticket} into ${p.name}'s primary ${cat} pools on ${chain} (cost: ${ticket} capital + ${gasText} gas; duration: ${duration}).`;
@@ -226,11 +229,15 @@ export function buildFarmPlan(p: RawProtocol, daysLive: number, isWatchlist: boo
   }
 
   const momentumStep =
-    momPct >= 5
-      ? `Front-run +${momPct.toFixed(1)}% 7-day inflow momentum by deploying within 72 hours (cost: $1-$3 priority gas; time: 15 min setup) before points dilution rises.`
-      : `Monitor 7-day TVL velocity (${momPct >= 0 ? '+' : ''}${momPct.toFixed(1)}%) weekly (cost: $0; time: 5 min/week) and scale allocation once net inflows turn >+5%.`;
+    cat === 'Prediction Market'
+      ? `Track weekly resolved volume and open-interest depth across ${p.name} markets (cost: $0; time: 5 min/week) and concentrate bids in top-10 liquid markets.`
+      : momPct >= 100
+        ? `Audit +${momPct.toFixed(1)}% 7-day TVL spike for single-whale or mercenary inflows before committing full capital (cost: $0; time: 15 min wallet check).`
+        : momPct >= 5
+          ? `Capture +${momPct.toFixed(1)}% 7-day inflow momentum by deploying early before points dilution rises (cost: ${gasText} setup; time: 15 min setup).`
+          : `Monitor 7-day TVL velocity (${momPct >= 0 ? '+' : ''}${momPct.toFixed(1)}%) weekly (cost: $0; time: 5 min/week) and scale allocation once net inflows turn >+5%.`;
 
-  const finishStep = `Keep a ${gasText} gas buffer on ${chain} and unwind principal only after ${duration} or snapshot announcement (cost: ${gasText} exit gas; time: 10 min exit).`;
+  const finishStep = `Keep a ${gasBuffer} gas buffer on ${chain} and unwind principal only after ${duration} or snapshot announcement (cost: ${gasText} exit gas; time: 10 min exit).`;
 
   const farmScore = Math.round(
     clamp(
@@ -326,6 +333,11 @@ export function buildRadar(snapshot: Snapshot): RadarOutput {
       days_live: daysLive,
       watchlist: isWatchlist,
       tier: isWatchlist ? 'watchlist' : 'early',
+      tier_reason: isWatchlist
+        ? 'House Watchlist ($50M+ standalone pre-token)'
+        : p.tvl_usd >= snapshot.floor_usd
+          ? 'Above $50M floor · sub-protocol / off house watchlist'
+          : 'Below $50M floor (early pre-token radar)',
       cat_multiple: catMultiple,
       momentum_mult: momentumMult,
       tenure_mult: tenureMult,

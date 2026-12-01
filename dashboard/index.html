@@ -32,11 +32,11 @@
       <div class="tier-pills" id="tier-pills">
         <button type="button" class="pill active" data-tier="all">All</button>
         <button type="button" class="pill" data-tier="watchlist">Watchlist ($50M+)</button>
-        <button type="button" class="pill" data-tier="early">Extended Radar</button>
-        <button type="button" class="pill" data-tier="growing">Growing (+5% 7d)</button>
+        <button type="button" class="pill" data-tier="early">Extended</button>
       </div>
+      <button type="button" id="growing-btn" class="pill">+5% 7d Momentum</button>
       <select id="sort-select">
-        <option value="rank">Sort: Implied Value</option>
+        <option value="rank">Sort: Implied Mcap</option>
         <option value="tvl">Sort: TVL</option>
         <option value="growth">Sort: 7d Growth</option>
         <option value="tenure">Sort: Tenure Days</option>
@@ -53,7 +53,7 @@
       <section class="board-panel">
         <div class="panel-head">
           <span id="result-count">0 protocols</span>
-          <span class="model-note">Click column headers to sort · Select a row for Farm Plan &amp; Deep Dive</span>
+          <span class="model-note">Sort columns · Select row for Farm Plan &amp; Deep Dive</span>
         </div>
         <div class="table-wrap" id="table-wrap">
           <table>
@@ -61,6 +61,7 @@
             <tbody id="table-body"></tbody>
           </table>
         </div>
+        <div class="table-foot" id="table-foot">Scroll table for all ranked protocols · Click any row to inspect valuation</div>
       </section>
 
       <aside class="detail-panel" id="detail-panel"></aside>
