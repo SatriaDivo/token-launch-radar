@@ -1,27 +1,10 @@
 (function () {
-  const radar = window.__TOKEN_RADAR__;
+  const snapshot = window.__SNAPSHOT__;
   const engine = window.EmberValuation;
-  if (!radar || !engine) return;
+  if (!snapshot || !engine) return;
 
-  // Recompute and enrich every entry live through EmberValuation from raw snapshot inputs
-  radar.entries = radar.entries
-    .map((e) => {
-      const catInfo = (radar.category_multiples && radar.category_multiples[e.category]) || null;
-      const catMult = catInfo ? catInfo.shrunk : radar.global_multiple;
-      const compsCount = catInfo ? catInfo.count : 0;
-      const calc = engine.computeProtocolValuation({
-        tvl_usd: e.tvl_usd,
-        change_7d: e.change_7d,
-        days_live: e.days_live,
-        chains_count: e.chains.length,
-        cat_multiple: catMult,
-        comps_count: compsCount,
-        watchlist: e.watchlist,
-      });
-      return Object.assign({}, e, calc, { comps_count: compsCount });
-    })
-    .sort((a, b) => b.implied_value_usd - a.implied_value_usd || b.tvl_usd - a.tvl_usd)
-    .map((e, idx) => Object.assign({}, e, { rank: idx + 1 }));
+  // Build full pre-token board, live-token separation, category multiples, and farm plans live from snapshot
+  const radar = engine.buildRadarFromSnapshot(snapshot);
 
   const state = {
     tab: 'pre', // 'pre' | 'sep' | 'model'
@@ -221,17 +204,60 @@
         return `<div class="cat-item">` +
           `<div class="cat-top"><span class="cat-name" title="${esc(cat)}">${esc(cat)}</span>` +
           `<span class="cat-val">${fmtUsd(val)} (${mult.toFixed(2)}x)</span></div>` +
-          `<svg viewBox="0 0 180 7" width="100%" height="7" xmlns="http://www.w3.org/2000/svg">` +
-          `<rect x="0" y="0" width="180" height="7" rx="3.5" fill="#121923" stroke="#233044"/>` +
-          `<rect x="0" y="0" width="${Math.round(pct * 1.8)}" height="7" rx="3.5" fill="${fill}"/>` +
+          `<svg viewBox="0 0 180 6" width="100%" height="6" xmlns="http://www.w3.org/2000/svg">` +
+          `<rect x="0" y="0" width="180" height="6" rx="3" fill="#121923" stroke="#233044"/>` +
+          `<rect x="0" y="0" width="${Math.round(pct * 1.8)}" height="6" rx="3" fill="${fill}"/>` +
           `</svg></div>`;
       })
       .join('');
 
+    // Build log-scale TVL vs Implied Value SVG scatter plot with collision-free labels
+    const minTvlLog = Math.log10(4e6);
+    const maxTvlLog = Math.log10(4e9);
+    const minValLog = Math.log10(8e5);
+    const maxValLog = Math.log10(2e9);
+    const pt = (r) => ({
+      x: 16 + ((Math.log10(Math.max(4e6, r.tvl_usd)) - minTvlLog) / (maxTvlLog - minTvlLog)) * 426,
+      y: 58 - ((Math.log10(Math.max(8e5, r.implied_value_usd)) - minValLog) / (maxValLog - minValLog)) * 48,
+    });
+    const dots = rows
+      .slice(0, 120)
+      .slice()
+      .sort((a, b) => (a.slug === state.selectedSlug ? 1 : b.slug === state.selectedSlug ? -1 : 0))
+      .map((r) => {
+        const p = pt(r);
+        const isSel = r.slug === state.selectedSlug;
+        const col = isSel ? '#f59e0b' : r.watchlist ? '#10b981' : '#38bdf8';
+        const rad = isSel ? 4.8 : r.rank <= 8 ? 3.0 : 2.0;
+        const op = isSel ? 1 : 0.78;
+        const ring = isSel ? ' stroke="#fff" stroke-width="1"' : '';
+        return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${rad}" fill="${col}" fill-opacity="${op}"${ring}/>`;
+      }).join('');
+    const placed = [];
+    const labels = rows.slice(0, 12).map((r) => {
+      const p = pt(r);
+      const lx = p.x > 340 ? p.x - 6 : p.x + 6;
+      const anchor = p.x > 340 ? 'end' : 'start';
+      const rawY = p.y < 18 ? p.y + 10 : p.y - 5;
+      const ly = Math.min(56, Math.max(11, rawY));
+      if (placed.some((q) => Math.abs(q.x - lx) < 72 && Math.abs(q.y - ly) < 13)) return '';
+      placed.push({ x: lx, y: ly });
+      if (placed.length > 3) return '';
+      return `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" fill="#cbd5e1" font-size="8.5">${esc(r.name.split(' ')[0])}</text>`;
+    }).join('');
+
     els.chartStrip.innerHTML =
-      `<div class="chart-strip-head"><strong>Top Categories in Active View (Implied Value &amp; Calibrated Multiple)</strong>` +
+      `<div class="chart-strip-head"><strong>Top Categories &amp; Log Valuation Map (${rows.length} protocols)</strong>` +
       `<span>Model: TVL × Bayesian Cat Multiple × 7d Momentum × Tenure × Chains × Scale</span></div>` +
-      `<div class="cat-grid">${cards}</div>`;
+      `<div class="strip-split">` +
+      `<div class="cat-grid">${cards}</div>` +
+      `<div class="scatter-card">` +
+      `<div class="scatter-head"><span>Log TVL (X) vs Implied Value (Y)</span><span><span style="color:#10b981">● Watchlist</span> · <span style="color:#38bdf8">● Extended</span> · <span style="color:#f59e0b">● Selected</span></span></div>` +
+      `<svg viewBox="0 0 460 64" width="100%" height="64" xmlns="http://www.w3.org/2000/svg">` +
+      `<line x1="12" y1="58" x2="450" y2="58" stroke="#233044" stroke-width="1"/>` +
+      `<line x1="12" y1="6" x2="12" y2="58" stroke="#233044" stroke-width="1"/>` +
+      `<line x1="14" y1="54" x2="444" y2="10" stroke="#334155" stroke-dasharray="3 3" stroke-width="1"/>` +
+      `${dots}${labels}</svg></div></div>`;
   }
 
   function stepCardHtml(st, idx) {
@@ -250,8 +276,8 @@
 
     const multPct = entry.change_7d === null ? '0.0%' : fmtPct(entry.change_7d);
     const chgClass = entry.change_7d === null ? '' : entry.change_7d >= 0 ? 'pos' : 'neg';
-    const chainPreview = entry.chains.length > 3
-      ? `${entry.chains.slice(0, 3).join(', ')} +${entry.chains.length - 3} more`
+    const chainPreview = entry.chains.length > 2
+      ? `${entry.chains.slice(0, 2).join(', ')} +${entry.chains.length - 2}`
       : entry.chains.join(', ');
     const compWord = entry.comps_count === 1 ? 'comp' : 'comps';
     const chainWord = entry.chains.length === 1 ? 'chain' : 'chains';
@@ -419,13 +445,19 @@
 
         <ol class="step-list">${entry.farm_steps.map(stepCardHtml).join('')}</ol>
 
+        <div class="readiness-grid">
+          <div class="r-pill"><span class="rl">Tenure (&ge; 1 yr)</span><span class="rv ${entry.days_live >= 365 ? '' : 'warn'}">${entry.days_live >= 365 ? 'PASS (' + entry.days_live + 'd)' : entry.days_live + 'd'}</span></div>
+          <div class="r-pill"><span class="rl">TVL (&ge; $50M)</span><span class="rv ${entry.tvl_usd >= 5e7 ? '' : 'warn'}">${entry.tvl_usd >= 5e7 ? 'PASS (' + fmtUsd(entry.tvl_usd) + ')' : fmtUsd(entry.tvl_usd)}</span></div>
+          <div class="r-pill"><span class="rl">Chains (&ge; 2)</span><span class="rv ${entry.chains.length >= 2 ? '' : 'warn'}">${entry.chains.length >= 2 ? 'PASS (' + entry.chains.length + ')' : '1 chain'}</span></div>
+          <div class="r-pill"><span class="rl">7d Flow (&gt; 0%)</span><span class="rv ${(entry.change_7d || 0) >= 0 ? '' : 'warn'}">${fmtPct(entry.change_7d)}</span></div>
+        </div>
+
         <div class="formula-box">
-          <div class="formula-row"><span>Tokenless Tenure &amp; Maturity</span><strong>${entry.days_live}d live (${entry.tenure_mult.toFixed(3)}x)</strong></div>
-          <div class="formula-row"><span>Watchlist Floor Status ($50M+)</span><strong>${entry.watchlist ? 'Qualified (1.08x)' : 'Extended Radar (0.96x)'}</strong></div>
-          <div class="formula-row"><span>Category Base Multiple (${entry.comps_count} ${compWord})</span><strong>${entry.cat_multiple.toFixed(3)}x TVL</strong></div>
-          <div class="formula-row"><span>7-Day Momentum Factor</span><strong>${entry.momentum_mult.toFixed(3)}x</strong></div>
-          <div class="formula-row"><span>Multi-Chain Footprint (${entry.chains.length} ${chainWord})</span><strong>${entry.chain_mult.toFixed(3)}x</strong></div>
-          <div class="formula-row"><span>Scale &amp; Watchlist Tier Adj.</span><strong>${entry.scale_tier_mult.toFixed(3)}x</strong></div>
+          <div class="formula-row"><span>1. Category Base Multiple (${entry.comps_count} ${compWord})</span><strong>${entry.cat_multiple.toFixed(3)}x TVL</strong></div>
+          <div class="formula-row"><span>2. 7-Day Momentum Factor</span><strong>${entry.momentum_mult.toFixed(3)}x</strong></div>
+          <div class="formula-row"><span>3. Tokenless Maturity (${entry.days_live}d live)</span><strong>${entry.tenure_mult.toFixed(3)}x</strong></div>
+          <div class="formula-row"><span>4. Multi-Chain Footprint (${entry.chains.length} ${chainWord})</span><strong>${entry.chain_mult.toFixed(3)}x</strong></div>
+          <div class="formula-row"><span>5. Scale &amp; Tier Adj. (${entry.watchlist ? 'Watchlist 1.08x' : 'Extended 0.96x'})</span><strong>${entry.scale_tier_mult.toFixed(3)}x</strong></div>
         </div>
       </div>
     `;

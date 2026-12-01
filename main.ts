@@ -32,7 +32,15 @@ if (boardErr !== null) {
 
 mkdirSync(outputDir, { recursive: true });
 writeFileSync(join(outputDir, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
-writeFileSync(join(outputDir, 'data.js'), `window.__TOKEN_RADAR__ = ${JSON.stringify(radar)};\n`);
+writeFileSync(
+  join(outputDir, 'data.js'),
+  `window.__SNAPSHOT__ = ${JSON.stringify({
+    as_of: snapshot.as_of,
+    floor_usd: snapshot.floor_usd,
+    watchlist: snapshot.watchlist,
+    protocols: snapshot.protocols,
+  })};\n`,
+);
 
 cpSync(join(rootDir, 'dashboard'), join(outputDir, 'dashboard'), { recursive: true });
 mkdirSync(join(outputDir, 'screenshots'), { recursive: true });
